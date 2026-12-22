@@ -6,7 +6,7 @@ use redfox_dsp::analysis::harmonic_tracks::extract_harmonic_tracks;
 use redfox_dsp::analysis::rpm_tracker::analyze_rpm;
 use redfox_dsp::audio::filters::{apply_audio_filters, AudioFilterSettings};
 use redfox_dsp::audio::loader::load_audio;
-use redfox_dsp::export::wav_export::write_wav_with_loop_cues;
+use redfox_dsp::export::wav_export::{write_ogg_with_loop_tags, write_wav_with_loop_cues};
 use redfox_dsp::loops::loop_builder::{build_sweep_seamless_loop, create_sweep_loop_definition, extract_all_loops_parallel};
 use redfox_dsp::loops::resynthesis::resynthesize_engine_loop;
 use redfox_dsp::loops::seam_metrics::compute_seam_metrics;
@@ -362,12 +362,43 @@ fn test_wav_export_cue_smpl_and_roundtrip_decode() {
 
     let raw = std::fs::read(&tmp).unwrap();
     assert!(raw.windows(4).any(|w| w == b"cue "), "Missing RIFF 'cue ' chunk");
+    assert!(raw.windows(4).any(|w| w == b"LIST"), "Missing RIFF 'LIST' chunk");
+    assert!(raw.windows(4).any(|w| w == b"adtl"), "Missing RIFF 'adtl' chunk");
+    assert!(raw.windows(4).any(|w| w == b"ltxt"), "Missing RIFF 'ltxt' loop region chunk");
     assert!(raw.windows(4).any(|w| w == b"smpl"), "Missing RIFF 'smpl' chunk");
 
     let decoded = load_audio(&tmp).unwrap();
     assert_eq!(decoded.sample_rate, sr);
     assert_eq!(decoded.channels, 1);
     assert!((decoded.num_frames() as isize - steady.len() as isize).abs() <= 2);
+    let _ = std::fs::remove_file(&tmp);
+}
+
+#[test]
+fn test_ogg_export_loop_tags_and_roundtrip_decode() {
+    let sr = 44100u32;
+    let steady = make_engine_sweep(0.5, sr, 2000.0, 2000.0, 4, 4, 0.01);
+    let tmp = std::env::temp_dir().join("redfox_dsp_test_loop.ogg");
+    write_ogg_with_loop_tags(&tmp, &steady, 1, sr, sr, 0.7, true, 1.0).unwrap();
+
+    let raw = std::fs::read(&tmp).unwrap();
+    assert_eq!(&raw[..4], b"OggS", "Missing OggS header");
+    assert!(raw.windows(11).any(|w| w == b"LOOPSTART=0"), "Missing LOOPSTART=0 Vorbis tag");
+    let expected_len = format!("LOOPLENGTH={}", steady.len());
+    assert!(
+        raw.windows(expected_len.len()).any(|w| w == expected_len.as_bytes()),
+        "Missing {expected_len} Vorbis tag"
+    );
+    let expected_end = format!("LOOPEND={}", steady.len());
+    assert!(
+        raw.windows(expected_end.len()).any(|w| w == expected_end.as_bytes()),
+        "Missing {expected_end} Vorbis tag"
+    );
+
+    let decoded = load_audio(&tmp).unwrap();
+    assert_eq!(decoded.sample_rate, sr);
+    assert_eq!(decoded.channels, 1);
+    assert!((decoded.num_frames() as isize - steady.len() as isize).abs() <= 256);
     let _ = std::fs::remove_file(&tmp);
 }
 

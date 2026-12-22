@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Vec2};
-use redfox_dsp::export::wav_export::{format_export_filename, write_wav_with_loop_cues};
+use redfox_dsp::export::wav_export::{format_export_filename, write_audio_loop};
 use redfox_dsp::loops::loop_builder::BuiltLoop;
 use redfox_dsp::project::{ExportPreset, Project};
 
@@ -73,6 +73,9 @@ pub fn draw_export_view(
         .filter(|l| !state.unchecked_ids.contains(&l.id))
         .collect();
 
+    let is_ogg = state.preset.audio_format == "ogg";
+    let ext = if is_ogg { "ogg" } else { "wav" };
+
     let manifest_samples: Vec<serde_json::Value> = selected_loops
         .iter()
         .map(|lp| {
@@ -82,7 +85,7 @@ pub fn draw_export_view(
                 &engine_name,
                 lp.target_rpm,
                 &lp.category,
-                "wav",
+                ext,
             );
             serde_json::json!({
                 "id": lp.id,
@@ -137,6 +140,7 @@ pub fn draw_export_view(
                             ("wav_16".to_string(), "WAV PCM 16-bit (.wav)"),
                             ("wav_24".to_string(), "WAV PCM 24-bit (.wav)"),
                             ("wav_float".to_string(), "WAV 32-bit Float (.wav)"),
+                            ("ogg".to_string(), "OGG Vorbis (.ogg)"),
                         ],
                         fw,
                     );
@@ -239,11 +243,12 @@ pub fn draw_export_view(
             ui.add_space(6.0);
 
             let export_vol = (state.export_volume_pct / 100.0) * if apply_volume_on_export { master_volume } else { 1.0 };
+            let btn_lbl = if is_ogg { "Batch Export OGG Files" } else { "Batch Export WAV Files" };
             let clicked = ui
                 .add_enabled_ui(!selected_loops.is_empty(), |ui| {
                     centered_button(
                         ui,
-                        "Batch Export WAV Files",
+                        btn_lbl,
                         Vec2::new(left_w, 36.0),
                         ACCENT_ORANGE_BTN,
                         ACCENT_ORANGE_BDR,
@@ -271,13 +276,13 @@ pub fn draw_export_view(
                                 &engine_name,
                                 lp.target_rpm,
                                 &lp.category,
-                                "wav",
+                                ext,
                             );
                             let out_path = dir.join(&fname);
                             if !state.overwrite && out_path.exists() {
                                 continue;
                             }
-                            if write_wav_with_loop_cues(
+                            if write_audio_loop(
                                 &out_path,
                                 &built.samples,
                                 built.channels,
@@ -296,7 +301,8 @@ pub fn draw_export_view(
                     if state.preset.write_manifest {
                         let _ = std::fs::write(dir.join("manifest.json"), &manifest_text);
                     }
-                    state.last_status = format!("Exported {ok}/{} WAV loops to {}", selected_loops.len(), dir.display());
+                    let fmt_lbl = if is_ogg { "OGG" } else { "WAV" };
+                    state.last_status = format!("Exported {ok}/{} {fmt_lbl} loops to {}", selected_loops.len(), dir.display());
                 }
             }
 

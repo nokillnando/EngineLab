@@ -10,6 +10,7 @@ use redfox_dsp::analysis::stft::{adaptive_hop_size, compute_stft, StftResult};
 use redfox_dsp::audio::filters::{apply_audio_filters, AudioFilterSettings};
 use redfox_dsp::audio::loader::{load_audio, AudioBuffer};
 use redfox_dsp::audio::loudness::{apply_gain_and_pan, compute_loudness_gain_db, measure_peak_dbfs, measure_rms_dbfs};
+use redfox_dsp::export::wav_export::{format_export_filename, write_audio_loop};
 use redfox_dsp::loops::loop_builder::{build_sweep_seamless_loop, extract_all_loops_parallel, BuiltLoop};
 use redfox_dsp::loops::pitch_flatten::select_sweep_source_window;
 use redfox_dsp::project::{
@@ -725,6 +726,69 @@ impl RedFoxApp {
         }
     }
 
+    pub fn quick_export_dialog(&mut self) {
+        if self.project.loops.is_empty() {
+            self.status_msg = "Extract or import loops first before exporting.".into();
+            return;
+        }
+        let mut dialog = rfd::FileDialog::new();
+        if !self.export_ui.output_dir.trim().is_empty() {
+            let p = Path::new(self.export_ui.output_dir.trim());
+            if p.exists() {
+                dialog = dialog.set_directory(p);
+            }
+        }
+        let Some(dir) = dialog.pick_folder() else {
+            return;
+        };
+        self.export_ui.output_dir = dir.to_string_lossy().into_owned();
+        let _ = std::fs::create_dir_all(&dir);
+
+        let engine_name = if !self.export_ui.engine_name.trim().is_empty() && self.export_ui.engine_name != "untitled" {
+            self.export_ui.engine_name.trim().to_string()
+        } else if !self.project.engine_name.trim().is_empty() {
+            self.project.engine_name.trim().to_string()
+        } else {
+            "engine".to_string()
+        };
+        let is_ogg = self.export_ui.preset.audio_format == "ogg";
+        let ext = if is_ogg { "ogg" } else { "wav" };
+        let export_vol = (self.export_ui.export_volume_pct / 100.0)
+            * if self.apply_vol_on_export { self.master_volume } else { 1.0 };
+
+        let mut ok = 0usize;
+        let total = self.project.loops.len();
+        for lp in &self.project.loops {
+            if let Some(built) = self.built_loops.get(&lp.id) {
+                let fname = format_export_filename(
+                    &self.export_ui.preset.filename_template,
+                    &engine_name,
+                    lp.target_rpm,
+                    &lp.category,
+                    ext,
+                );
+                let out_path = dir.join(&fname);
+                if write_audio_loop(
+                    &out_path,
+                    &built.samples,
+                    built.channels,
+                    built.sample_rate,
+                    self.export_ui.preset.sample_rate,
+                    &self.export_ui.preset.audio_format,
+                    self.export_ui.preset.embed_loop_cues,
+                    export_vol,
+                )
+                .is_ok()
+                {
+                    ok += 1;
+                }
+            }
+        }
+        let fmt_lbl = if is_ogg { "OGG" } else { "WAV" };
+        self.status_msg = format!("Quick-exported {ok}/{total} loop-ready {fmt_lbl} files to {}", dir.display());
+        self.export_ui.last_status = self.status_msg.clone();
+    }
+
     pub fn save_project_dialog(&mut self) {
         let default_name = if self.project.name.ends_with(".rfel.json") {
             self.project.name.clone()
@@ -1256,9 +1320,9 @@ impl eframe::App for RedFoxApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if centered_button(ui, "↑ EXPORT", Vec2::new(92.0, 30.0), BG_CARD, BORDER_BTN, TEXT_PRIMARY, true).clicked() {
-                            self.active_tab = ActiveTab::Export;
+                            self.quick_export_dialog();
                         }
-                        qt_combobox(
+                        if qt_combobox(
                             ui,
                             "top_fmt_qt",
                             &mut self.export_ui.preset.audio_format,
@@ -1266,9 +1330,20 @@ impl eframe::App for RedFoxApp {
                                 ("wav_16".to_string(), "WAV"),
                                 ("wav_24".to_string(), "WAV 24"),
                                 ("wav_float".to_string(), "WAV 32f"),
+                                ("ogg".to_string(), "OGG"),
                             ],
                             76.0,
-                        );
+                        ) {
+                            let is_ogg = self.export_ui.preset.audio_format == "ogg";
+                            let tpl = &mut self.export_ui.preset.filename_template;
+                            if is_ogg && tpl.to_lowercase().ends_with(".wav") {
+                                let len = tpl.len();
+                                tpl.replace_range(len - 4..len, ".ogg");
+                            } else if !is_ogg && tpl.to_lowercase().ends_with(".ogg") {
+                                let len = tpl.len();
+                                tpl.replace_range(len - 4..len, ".wav");
+                            }
+                        }
                         qt_combobox(
                             ui,
                             "top_sr_qt",
