@@ -1,0 +1,23 @@
+# Rust build artifacts & packaged executables
+rust/target/
+dist_rust/
+
+# Python virtual environment, bytecode & legacy build artifacts
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+
+# Windows shortcuts & local scratch/autosave project files
+*.lnk
+*.autosave
+untitled*.rfel.json
+manifest.json
+
+# OS / IDE metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
